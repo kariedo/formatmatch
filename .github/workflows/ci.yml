@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call: # release.yml publishes the zip from this workflow
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Lint, test, build
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_$(cat .xcode-version).app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Show tool versions
+        run: xcodebuild -version && swift --version
+      - name: Lint
+        run: swift format lint --strict --recursive Package.swift Sources Tests scripts
+      - name: Test
+        run: scripts/test.sh
+      - name: Build the app
+        run: scripts/build-app.sh
+      - name: Package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            scripts/package-release.sh "$GITHUB_REF_NAME"
+          else
+            scripts/package-release.sh
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            dist/FormatMatch-*.zip
+            dist/FormatMatch-*.zip.sha256
+            dist/release-notes.md
+          if-no-files-found: error
+          retention-days: 14
+
+  reproduce:
+    name: Rebuild and compare
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      # Another path to the same Xcode, and another source folder, must not change the app.
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rebuild/in-another-folder
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: first
+      - name: Build the app again
+        run: rebuild/in-another-folder/scripts/build-app.sh
+      - name: Compare the two apps
+        run: |
+          ditto -x -k first/FormatMatch-*.zip first
+          rebuild/in-another-folder/scripts/compare-apps.sh \
+            first/FormatMatch.app rebuild/in-another-folder/dist/FormatMatch.app
