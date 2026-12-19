@@ -6,6 +6,7 @@ let package = Package(
   platforms: [.macOS("15.4")],
   targets: [
     .target(name: "FormatMatchCore"),
+    .executableTarget(name: "FormatMatch", dependencies: ["FormatMatchCore"]),
     .testTarget(name: "FormatMatchCoreTests", dependencies: ["FormatMatchCore"]),
   ]
 )
