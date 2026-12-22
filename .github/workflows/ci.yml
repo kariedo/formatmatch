@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  workflow_call: # release.yml publishes the zip from this workflow
+  workflow_call: # release.yml publishes a signed copy of the app from this workflow
 
 permissions:
   contents: read
@@ -39,8 +39,7 @@ jobs:
         with:
           name: release
           path: |
-            dist/FormatMatch-*.zip
-            dist/FormatMatch-*.zip.sha256
+            dist/FormatMatch-*-unsigned.zip
             dist/release-notes.md
           if-no-files-found: error
           retention-days: 14
@@ -66,6 +65,21 @@ jobs:
         run: rebuild/in-another-folder/scripts/build-app.sh
       - name: Compare the two apps
         run: |
-          ditto -x -k first/FormatMatch-*.zip first
+          ditto -x -k first/FormatMatch-*-unsigned.zip first
           rebuild/in-another-folder/scripts/compare-apps.sh \
             first/FormatMatch.app rebuild/in-another-folder/dist/FormatMatch.app
+      # release.yml trusts this comparison to accept a new signature and nothing else.
+      - name: Check the comparison itself
+        run: |
+          expect() {
+            local want=$1 got=0
+            rebuild/in-another-folder/scripts/compare-apps.sh first/FormatMatch.app "$2" || got=$?
+            [ "$got" -eq "$want" ] || { echo "error: $2 gave $got, expected $want"; exit 1; }
+          }
+          ditto first/FormatMatch.app resigned.app
+          codesign --force --sign - --options runtime --signature-size 40000 resigned.app
+          expect 2 resigned.app
+          ditto first/FormatMatch.app changed.app
+          plutil -replace CFBundleVersion -string 0 changed.app/Contents/Info.plist
+          codesign --force --sign - --options runtime changed.app
+          expect 1 changed.app

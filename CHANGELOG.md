@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 (2026-12-21)
+
+- The app is signed with a Developer ID and notarized by Apple, so macOS opens it without a detour through System Settings.
+- The app itself works as in 0.1.0.
+
 ## 0.1.0 (2026-12-19)
 
 First release.

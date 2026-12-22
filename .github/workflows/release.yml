@@ -11,13 +11,40 @@ jobs:
   build:
     uses: ./.github/workflows/ci.yml
 
-  publish:
-    name: Attest and publish
+  draft:
+    name: Create the draft release
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       contents: write # create the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Create a draft release without files
+        run: |
+          case "$(gh release view "$TAG" --json isDraft --jq .isDraft || true)" in
+            true) echo "The draft exists already." ;;
+            false) echo "error: $TAG is already published"; exit 1 ;;
+            *) gh release create "$TAG" --draft --verify-tag --title "FormatMatch ${TAG#v}" \
+                 --notes-file release/release-notes.md ;;
+          esac
+
+  # Waits for approval. Approve only after scripts/sign-release.sh uploaded the signed zip.
+  publish:
+    name: Check, attest and publish
+    needs: draft
+    environment: release
+    runs-on: macos-26
+    timeout-minutes: 15
+    permissions:
+      contents: write # publish the release
       id-token: write # sign the attestation
       attestations: write # store the attestation
     env:
@@ -28,30 +55,45 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The reference is the build of this run. Everyone with write access can edit the draft.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: release
-      - name: Create a draft release
+          path: built
+      - name: Unpack the build and the signed zip
         run: |
-          gh release create "$TAG" --draft --verify-tag --title "FormatMatch ${TAG#v}" \
-            --notes-file release/release-notes.md \
-            "release/FormatMatch-${TAG#v}.zip" "release/FormatMatch-${TAG#v}.zip.sha256"
-      - name: Check the uploaded files
+          ZIP="FormatMatch-${TAG#v}.zip"
+          gh release download "$TAG" --pattern "$ZIP" --dir signed
+          ENTRIES="$(unzip -Z1 "signed/$ZIP")"
+          if grep -vE '^FormatMatch\.app/' <<<"$ENTRIES" || grep -F '..' <<<"$ENTRIES"; then
+            echo "error: the zip must contain only FormatMatch.app"
+            exit 1
+          fi
+          mkdir signed/app
+          ditto -x -k "signed/$ZIP" signed/app
+          ditto -x -k "built/FormatMatch-${TAG#v}-unsigned.zip" built
+      - name: Only the signature differs from the build
         run: |
-          gh release download "$TAG" --dir uploaded
-          (cd uploaded && shasum -a 256 -c "FormatMatch-${TAG#v}.zip.sha256")
-          cmp "uploaded/FormatMatch-${TAG#v}.zip" "release/FormatMatch-${TAG#v}.zip"
+          RESULT=0
+          scripts/compare-apps.sh built/FormatMatch.app signed/app/FormatMatch.app || RESULT=$?
+          [ "$RESULT" -eq 2 ]
+      - name: Check the signature
+        run: scripts/check-signature.sh signed/app/FormatMatch.app
+      - name: Add the SHA-256 file
+        run: |
+          cd signed
+          shasum -a 256 "FormatMatch-${TAG#v}.zip" > "FormatMatch-${TAG#v}.zip.sha256"
+          gh release upload "$TAG" "FormatMatch-${TAG#v}.zip.sha256" --clobber
       - name: Attest the zip
         id: attest
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: uploaded/FormatMatch-*.zip
+          subject-path: signed/FormatMatch-*.zip
       # A published release cannot be fixed, so run the users' check on it first.
       - name: Verify like a user
         run: |
           for _ in 1 2 3 4 5; do
-            if scripts/verify-release.sh "$TAG" --no-rebuild --zip "uploaded/FormatMatch-${TAG#v}.zip"; then
+            if scripts/verify-release.sh "$TAG" --no-rebuild --zip "signed/FormatMatch-${TAG#v}.zip"; then
               exit 0
             fi
             sleep 10
@@ -61,5 +103,22 @@ jobs:
         env:
           ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         run: |
-          echo "| Attestation | $ATTESTATION_URL |" >> release/release-notes.md
-          gh release edit "$TAG" --notes-file release/release-notes.md --draft=false --latest
+          DETAILS="$(codesign -d --verbose=4 signed/app/FormatMatch.app 2>&1)"
+          {
+            echo "| SHA-256 of the zip | \`$(cut -d ' ' -f 1 "signed/FormatMatch-${TAG#v}.zip.sha256")\` |"
+            echo "| CDHash of the app | \`$(sed -n 's/^CDHash=//p' <<<"$DETAILS")\` |"
+            echo "| Attestation | $ATTESTATION_URL |"
+          } >> built/release-notes.md
+          gh release edit "$TAG" --notes-file built/release-notes.md
+          # The draft must still hold exactly the files that were checked above.
+          EXPECTED="$(cd signed && for file in FormatMatch-*; do
+            echo "$file sha256:$(shasum -a 256 "$file" | cut -d ' ' -f 1)"
+          done | LC_ALL=C sort)"
+          UPLOADED="$(gh release view "$TAG" --json assets \
+            --jq '.assets[] | "\(.name) \(.digest)"' | LC_ALL=C sort)"
+          if [ "$UPLOADED" != "$EXPECTED" ]; then
+            echo "error: the draft holds other files than the checked ones:"
+            echo "$UPLOADED"
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false --latest
