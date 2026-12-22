@@ -46,7 +46,7 @@ gh attestation verify FormatMatch-0.1.1.zip --repo kariedo/formatmatch \
 
 The first command checks that the zip is the file GitHub locked when I published the release. I cannot swap the file or move the tag after that. The second checks that the [release workflow](.github/workflows/release.yml) ran on a GitHub machine at this tag and attested this exact zip. The attestation is in the public [Sigstore](https://www.sigstore.dev) log.
 
-I have no Apple Developer account. A friend signs the app and sends it to Apple for notarization. The release workflow then compares the signed app with the one it built, and publishes only if the signature is the sole difference. You can check the signature too, from a clone of this repository:
+The app is now signed and notarized. Before a release, the workflow compares the signed app with the one it built, and publishes only if the signature is the sole difference. You can check the signature too, from a clone of this repository:
 
 ```bash
 scripts/check-signature.sh /Applications/FormatMatch.app
