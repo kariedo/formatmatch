@@ -1,5 +1,6 @@
 #!/bin/bash
-# Packs dist/FormatMatch.app into a zip, with a SHA-256 file and release notes.
+# Packs dist/FormatMatch.app into a zip for signing, and writes the release notes.
+# release.yml adds the details of the signed zip to the notes.
 # Usage: scripts/package-release.sh [TAG]     (run scripts/build-app.sh first)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -18,10 +19,9 @@ CHANGES="$(awk -v heading="## $VERSION" '
     found' CHANGELOG.md)"
 [ -n "${CHANGES//[[:space:]]/}" ] || fail "CHANGELOG.md has no entry for $VERSION"
 
-ZIP="FormatMatch-$VERSION.zip"
-rm -f "dist/$ZIP" "dist/$ZIP.sha256" dist/release-notes.md
+ZIP="FormatMatch-$VERSION-unsigned.zip"
+rm -f "dist/$ZIP" dist/release-notes.md
 ditto -c -k --norsrc --noextattr --noqtn --noacl --keepParent "$APP" "dist/$ZIP"
-(cd dist && shasum -a 256 "$ZIP" >"$ZIP.sha256")
 
 REPO_URL="https://github.com/${GITHUB_REPOSITORY:-kariedo/formatmatch}"
 COMMIT="$(git rev-parse --verify --quiet HEAD || echo unknown)"
@@ -36,8 +36,6 @@ XCODE="$(xcodebuild -version 2>/dev/null | paste -sd ' ' - || true)"
     echo "| Build detail | Value |"
     echo "|---|---|"
     echo "| Commit | $COMMIT |"
-    echo "| SHA-256 of the zip | \`$(cut -d ' ' -f 1 "dist/$ZIP.sha256")\` |"
-    echo "| CDHash of the app | \`$(codesign -d --verbose=4 "$APP" 2>&1 | sed -n 's/^CDHash=//p')\` |"
     echo "| Xcode | ${XCODE:-Command Line Tools only} |"
     echo "| Swift | $(swift --version 2>/dev/null | sed -n 's/.*Apple Swift version \([^ ]*\).*/\1/p' | head -1) |"
     echo "| macOS SDK | $(xcrun --sdk macosx --show-sdk-version) ($(xcrun --sdk macosx --show-sdk-build-version)) |"
@@ -46,4 +44,3 @@ XCODE="$(xcodebuild -version 2>/dev/null | paste -sd ' ' - || true)"
     if [ -n "${GITHUB_RUN_ID:-}" ]; then echo "| Build log | $REPO_URL/actions/runs/$GITHUB_RUN_ID |"; fi
 } >dist/release-notes.md
 echo "Packed dist/$ZIP"
-cat "dist/$ZIP.sha256"

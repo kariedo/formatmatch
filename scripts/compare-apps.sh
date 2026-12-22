@@ -38,15 +38,19 @@ fi
 
 ditto "$1" "$WORK/a.app"
 ditto "$2" "$WORK/b.app"
+# Removing a signature leaves traces of its size in the binary. Signing both copies
+# again in the same way makes them equal. Contents/CodeResources is the stapled ticket.
 for app in "$WORK/a.app" "$WORK/b.app"; do
+    rm -f "$app/Contents/CodeResources"
     codesign --remove-signature "$app" || true
     rm -rf "$app/Contents/_CodeSignature"
+    codesign --force --sign - --timestamp=none "$app"
 done
 manifest "$WORK/a.app" >"$WORK/first"
 manifest "$WORK/b.app" >"$WORK/second"
 if cmp -s "$WORK/first" "$WORK/second"; then
-    echo "Same code, different signature. A different macOS version can cause this,"
-    echo "because codesign is part of macOS. Compare the entitlements yourself."
+    echo "Same code, different signature. This does not check who signed the apps,"
+    echo "or their entitlements. scripts/check-signature.sh does that for a release."
     exit 2
 fi
 echo "Different: the apps do not contain the same code."

@@ -4,10 +4,11 @@
 #   --no-rebuild  check the attestations only
 #   --zip FILE    check this zip and skip the download and the release record
 # Needs the GitHub CLI (gh). The rebuild also needs the Xcode version of the release.
-# Exit codes: 0 verified, 1 failed, 2 same code with a different signature, 3 wrong Xcode.
+# Exit codes: 0 verified, 1 failed, 2 same code without the release signature, 3 wrong Xcode.
 set -euo pipefail
 
 REPO="kariedo/formatmatch"
+SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TAG=""
 ZIP=""
 REBUILD=1
@@ -58,5 +59,13 @@ fi
 "$WORK/source/scripts/build-app.sh"
 mkdir "$WORK/release"
 ditto -x -k "$ZIP" "$WORK/release"
-"$WORK/source/scripts/compare-apps.sh" \
-    "$WORK/release/FormatMatch.app" "$WORK/source/dist/FormatMatch.app"
+RESULT=0
+"$SCRIPTS/compare-apps.sh" \
+    "$WORK/release/FormatMatch.app" "$WORK/source/dist/FormatMatch.app" || RESULT=$?
+if [ "$RESULT" -eq 2 ]; then
+    echo "4. Signature: the only difference is the release signature"
+    "$SCRIPTS/check-signature.sh" "$WORK/release/FormatMatch.app" || exit 2
+    RESULT=0
+fi
+[ "$RESULT" -eq 0 ] && echo "Verified: $TAG was built from this source."
+exit "$RESULT"
